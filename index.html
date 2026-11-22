@@ -4727,16 +4727,18 @@ function buildTeamGames() {
   rows.forEach(r => { const k = String(r.team_id); if (own[k]) own[k].push({ id: r.id, d: r.d, opp: oppId(r.opponent, k), result: r.result, rs: Number(r.runs_scored), ra: Number(r.runs_allowed), derived: false }); });
   const tg = {};
   teams.forEach(t => {
-    let list = own[t.id];
-    if (!list.length) {  // blocked team: invert opponents' rows that name it
-      list = [];
-      rows.forEach(r => {
-        const k = String(r.team_id); if (k === t.id || !own[k]) return;
-        if (oppId(r.opponent, k) !== t.id) return;
-        const res = r.result === 'W' ? 'L' : r.result === 'L' ? 'W' : 'T';
-        list.push({ id: r.id, d: r.d, opp: k, result: res, rs: Number(r.runs_allowed), ra: Number(r.runs_scored), derived: true });
-      });
-    }
+    let list = own[t.id].slice();
+    // Every game is on both teams' schedules, so one side is enough: add the mirror of any opponent row that
+    // names this team and isn't already in its own list (same date + same score, opponent matching or unnamed).
+    // Also covers a blocked team (no own rows at all).
+    rows.forEach(r => {
+      const k = String(r.team_id); if (k === t.id || !own[k]) return;
+      if (oppId(r.opponent, k) !== t.id) return;
+      const res = r.result === 'W' ? 'L' : r.result === 'L' ? 'W' : 'T';
+      const rs = Number(r.runs_allowed), ra = Number(r.runs_scored);
+      if (list.some(g => g.d === r.d && g.rs === rs && g.ra === ra && (g.opp === k || g.opp == null))) return;
+      list.push({ id: r.id, d: r.d, opp: k, result: res, rs, ra, derived: true });
+    });
     list.sort(cmp);
     list.forEach((g, i) => { g.idx = i; });
     tg[t.id] = list;
@@ -4924,8 +4926,11 @@ async function refreshTourneyScores() {
   const btn = document.getElementById('seedRefreshBtn');
   const setMsg = m => { window._seedRefreshMsg = m; const el = document.getElementById('seedRefreshStatus'); if (el) el.textContent = m; };
   if (!window._isAdmin || window._seedRefreshing) return;
-  const selected = window._lastTourneySelected || [];
+  let selected = window._lastTourneySelected || [];
   if (!selected.length) return;
+  // Quick refresh: format.refreshTeams (team ids) limits the scrape to one side of each remaining game
+  const _only = ((window._tourneyFormat || {}).refreshTeams || []).map(String);
+  if (_only.length) { const sub = selected.filter(t => _only.includes(String(t.id))); if (sub.length) selected = sub; }
   const st = window._seedState;
   const days = st ? [...st.on].sort() : [];
   let since = days[0];
