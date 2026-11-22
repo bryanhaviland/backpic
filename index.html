@@ -4845,15 +4845,29 @@ function renderFormatStandings() {
   const st = window._seedState, fmt = fmtNorm(window._tourneyFormat);
   if (!box || !st) return;
   const { tg, teams } = buildTeamGames();
-  // What-if: a typed score for OUR game (before the scrape has it). Ignored once real data fills the prelims.
+  // What-if: typed scores for remaining prelim games (any pair). Ignored for a team once real data fills its prelims.
   const _wi = window._whatIf, _myId = (window._tourneyCtx || {}).myId ? String((window._tourneyCtx || {}).myId) : null;
-  let wiApplied = false;
-  if (_wi && _myId && _wi.opp && tg[_myId] && tg[_wi.opp] && tg[_myId].length < fmt.prelims && tg[_wi.opp].length < fmt.prelims && Number.isFinite(_wi.us) && Number.isFinite(_wi.them)) {
-    const r = _wi.us > _wi.them ? 'W' : _wi.us < _wi.them ? 'L' : 'T', inv = r === 'W' ? 'L' : r === 'L' ? 'W' : 'T';
-    tg[_myId].push({ id: 'wi', d: '9999-12-31', opp: _wi.opp, result: r, rs: _wi.us, ra: _wi.them, whatif: true, idx: tg[_myId].length });
-    tg[_wi.opp].push({ id: 'wi', d: '9999-12-31', opp: _myId, result: inv, rs: _wi.them, ra: _wi.us, whatif: true, idx: tg[_wi.opp].length });
-    wiApplied = true;
+  const _pending = () => teams.filter(t => (tg[t.id] || []).length < fmt.prelims).map(t => t.id);
+  const _played = (x, y) => (tg[x] || []).some(g => String(g.opp) === String(y));
+  let _defaults = [];
+  { // pair pending teams who haven't met (backtracking; ours first)
+    const pend = _pending().sort((x, y) => (x === _myId ? -1 : y === _myId ? 1 : 0));
+    const solve = (rest) => { if (!rest.length) return []; const x = rest[0];
+      for (const y of rest.slice(1)) { if (_played(x, y)) continue; const r = solve(rest.filter(z => z !== x && z !== y)); if (r) return [[x, y]].concat(r); }
+      return null; };
+    (solve(pend) || []).forEach(([x, y]) => _defaults.push({ a: x, b: y, sa: NaN, sb: NaN }));
   }
+  const _games = (_wi && _wi.games) || _defaults;
+  let wiApplied = false, wiOurApplied = false, wiCount = 0;
+  _games.forEach(w => {
+    if (!w.a || !w.b || w.a === w.b || !tg[w.a] || !tg[w.b]) return;
+    if (!Number.isFinite(w.sa) || !Number.isFinite(w.sb)) return;
+    if (tg[w.a].length >= fmt.prelims || tg[w.b].length >= fmt.prelims) return;
+    const r = w.sa > w.sb ? 'W' : w.sa < w.sb ? 'L' : 'T', inv = r === 'W' ? 'L' : r === 'L' ? 'W' : 'T';
+    tg[w.a].push({ id: 'wi', d: '9999-12-31', opp: w.b, result: r, rs: w.sa, ra: w.sb, whatif: true, idx: tg[w.a].length });
+    tg[w.b].push({ id: 'wi', d: '9999-12-31', opp: w.a, result: inv, rs: w.sb, ra: w.sa, whatif: true, idx: tg[w.b].length });
+    wiApplied = true; wiCount++; if (w.a === _myId || w.b === _myId) wiOurApplied = true;
+  });
   const list = teams.map(t => {
     const games = (tg[t.id] || []).filter(g => g.result && g.idx < fmt.prelims);
     const s = { id: t.id, name: t.name, w: 0, l: 0, t: 0, rs: 0, ra: 0, played: games.length, derived: (tg[t.id] || []).some(g => g.derived) };
@@ -4922,30 +4936,25 @@ function renderFormatStandings() {
     return `#${i + 1} seed — Round 1 vs #${seedTeams.indexOf(other) + 1} ${escHtml(other.name)}`;
   };
   let wiHTML = '';
-  if (_myId) {
-    const lastOpp = ((window._tourneyCtx || {}).myGames || []).slice(-1)[0];
-    const selOpp = String((_wi && _wi.opp) || (lastOpp && lastOpp.team_id) || '');
-    const opts = teams.filter(t => t.id !== _myId).map(t => `<option value="${escAttr(t.id)}"${t.id === selOpp ? ' selected' : ''}>${escHtml(t.name)}</option>`).join('');
-    const inp = 'background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:5px 6px;font-size:0.82rem;width:48px;text-align:center;';
+  if (_games.length || _wi) {
+    const inp = 'background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:5px 6px;font-size:0.9rem;width:46px;text-align:center;';
+    const sel = (id, v) => `<select id="${id}" style="background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:5px 4px;font-size:0.78rem;width:100%;min-width:0">${teams.map(t => `<option value="${escAttr(t.id)}"${t.id === String(v) ? ' selected' : ''}>${escHtml(t.name)}</option>`).join('')}</select>`;
+    const num = v => Number.isFinite(v) ? v : '';
+    const rows = _games.map((w, i) => `<div style="display:grid;grid-template-columns:1fr 46px 46px 1fr;gap:5px;align-items:center;margin-bottom:6px">
+        ${sel('wiA' + i, w.a)}<input id="wiSa${i}" type="number" min="0" inputmode="numeric" value="${num(w.sa)}" style="${inp}"><input id="wiSb${i}" type="number" min="0" inputmode="numeric" value="${num(w.sb)}" style="${inp}">${sel('wiB' + i, w.b)}</div>`).join('');
     let outcome = '';
-    if (wiApplied) {
+    if (wiOurApplied) {
       const g = ourFirst(seeds);
-      outcome = done ? `<div style="margin-top:6px;font-size:0.84rem;color:#e8b55a;font-weight:800">🎯 If ${_wi.us}-${_wi.them}: ${g}</div>`
-                     : `<div style="margin-top:6px;font-size:0.78rem;color:#8b949e">Waiting on other prelim games — refresh scores once they're final. Seed so far: ${g}</div>`;
-    } else if (_wi) {
-      outcome = '<div style="margin-top:6px;font-size:0.76rem;color:#8b949e">What-if not used: our prelim games are already in the data.</div>';
+      outcome = done ? `<div style="margin-top:6px;font-size:0.86rem;color:#e8b55a;font-weight:800">🎯 ${g}</div>`
+                     : `<div style="margin-top:6px;font-size:0.78rem;color:#8b949e">Enter the other games to finish seeding. Seed so far: ${g}</div>`;
+    } else if (wiApplied) {
+      outcome = '<div style="margin-top:6px;font-size:0.78rem;color:#8b949e">Enter our game to see our seed.</div>';
     }
     wiHTML = `<div style="background:#161b22;border:1px solid #30363d;border-radius:8px;padding:8px 10px;margin-bottom:10px">
-      <div style="font-size:0.74rem;color:#8b949e;margin-bottom:6px">What-if — type our final score to see the seed and first bracket game right away</div>
-      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-        <span style="font-size:0.8rem;color:#c9d1d9">vs</span>
-        <select id="wiOpp" style="background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:5px 6px;font-size:0.8rem;max-width:150px">${opts}</select>
-        <input id="wiUs" type="number" min="0" inputmode="numeric" placeholder="Us" value="${_wi && Number.isFinite(_wi.us) ? _wi.us : ''}" style="${inp}">
-        <span style="color:#8b949e">–</span>
-        <input id="wiThem" type="number" min="0" inputmode="numeric" placeholder="Them" value="${_wi && Number.isFinite(_wi.them) ? _wi.them : ''}" style="${inp}">
-        <button onclick="applyWhatIf()" style="cursor:pointer;background:#e8b55a;color:#0f1923;border:none;border-radius:6px;padding:6px 10px;font-weight:800;font-size:0.76rem">Apply</button>
-        <button onclick="clearWhatIf()" style="cursor:pointer;background:transparent;color:#8b949e;border:1px solid #30363d;border-radius:6px;padding:5px 9px;font-size:0.72rem">Clear</button>
-      </div>${outcome}</div>`;
+      <div style="font-size:0.74rem;color:#8b949e;margin-bottom:6px">Sunday pool games — type final scores (left team's score first). Seeding and bracket update as you go.</div>
+      ${rows}
+      <div style="display:flex;gap:6px"><button onclick="applyWhatIf()" style="cursor:pointer;background:#e8b55a;color:#0f1923;border:none;border-radius:6px;padding:6px 14px;font-weight:800;font-size:0.78rem">Apply scores</button>
+      <button onclick="clearWhatIf()" style="cursor:pointer;background:transparent;color:#8b949e;border:1px solid #30363d;border-radius:6px;padding:5px 9px;font-size:0.72rem">Clear</button></div>${outcome}</div>`;
   }
   const sum = `${fmt.prelims} prelim games · ${fmt.structure === 'gold_silver' ? 'Gold + Silver' + (fmt.goldSize ? ' (Gold ' + fmt.goldSize + ')' : '') : 'one bracket'} · ${fmt.elim} elimination`;
   box.innerHTML = `
@@ -4962,7 +4971,7 @@ function renderFormatStandings() {
       <thead><tr style="border-bottom:2px solid #30363d;color:#8b949e;font-size:0.7rem;text-transform:uppercase">
         <th style="padding:6px">#</th><th style="padding:6px;text-align:left">Team</th><th style="padding:6px">Prelims</th><th style="padding:6px">W-L</th><th style="padding:6px">RS</th><th style="padding:6px">RA</th><th style="padding:6px">Diff</th></tr></thead>
       <tbody>${tr}</tbody></table></div>
-    ${wiApplied ? '<div style="font-size:0.7rem;color:#e8b55a;margin-top:6px">Standings include the typed what-if score for our game.</div>' : ''}
+    ${wiApplied ? '<div style="font-size:0.7rem;color:#e8b55a;margin-top:6px">Standings include typed Sunday scores (not yet in scraped data).</div>' : ''}
     ${list.some(x => x.derived) ? '<div style="font-size:0.7rem;color:#8b949e;margin-top:6px"><span style="color:#e8b55a">*</span> Team page blocked — record built from opponents\' results.</div>' : ''}
     ${bracket}
     <div style="margin-bottom:22px"></div>`;
@@ -4970,7 +4979,12 @@ function renderFormatStandings() {
 
 function applyWhatIf() {
   const g = id => { const el = document.getElementById(id); return el ? el.value : ''; };
-  window._whatIf = { opp: g('wiOpp'), us: parseInt(g('wiUs'), 10), them: parseInt(g('wiThem'), 10) };
+  const games = []; let i = 0;
+  while (document.getElementById('wiA' + i)) {
+    games.push({ a: g('wiA' + i), b: g('wiB' + i), sa: parseInt(g('wiSa' + i), 10), sb: parseInt(g('wiSb' + i), 10) });
+    i++;
+  }
+  window._whatIf = { games };
   renderSeedingStandings();
 }
 function clearWhatIf() { window._whatIf = null; renderSeedingStandings(); }
@@ -5100,7 +5114,7 @@ function renderSeedingStandings() {
       <thead><tr style="border-bottom:2px solid #30363d;color:#8b949e;font-size:0.7rem;text-transform:uppercase">
         <th style="padding:6px">#</th><th style="padding:6px;text-align:left">Team</th><th style="padding:6px">W-L</th><th style="padding:6px">RS</th><th style="padding:6px">RA</th><th style="padding:6px">Diff</th></tr></thead>
       <tbody>${tr}</tbody></table></div>
-    ${wiApplied ? '<div style="font-size:0.7rem;color:#e8b55a;margin-top:6px">Standings include the typed what-if score for our game.</div>' : ''}
+    ${wiApplied ? '<div style="font-size:0.7rem;color:#e8b55a;margin-top:6px">Standings include typed Sunday scores (not yet in scraped data).</div>' : ''}
     ${list.some(x => x.derived) ? '<div style="font-size:0.7rem;color:#8b949e;margin-top:6px"><span style="color:#e8b55a">*</span> Team page blocked — record built from opponents\' results.</div>' : ''}
     <div style="margin-bottom:22px"></div>`;
 }
