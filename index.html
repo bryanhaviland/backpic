@@ -2046,7 +2046,7 @@ async function renderHomeLanding() {
       FROM team_season_records tsr
       JOIN teams t ON t.id = tsr.team_id
       LEFT JOIN sos s ON s.team_id = tsr.team_id
-      WHERE tsr.season = '${currentSeason}' AND LOWER(t.sport) = LOWER('${currentSport}') AND tsr.games > 0
+      WHERE tsr.season = '${currentSeason}' AND LOWER(t.sport) = LOWER('${currentSport}') AND tsr.games >= 20
     `);
   } catch (e) {
     console.error('renderHomeLanding error:', e);
@@ -2250,7 +2250,7 @@ async function sql(query) {
 // ════════════════════════════════════════════════════════════════════════════
 let _leadersCache = null;   // { key, bat, pit, cat }
 const _leadersUI = {
-  bat: { sort: 'avg',    min: 20 },
+  bat: { sort: 'avg',    min: 40 },
   pit: { sort: 'era',    min: 15 },
   cat: { sort: 'perInn', min: 40 },
 };
@@ -2271,7 +2271,8 @@ async function loadLeaders() {
   const base = (alias, tbl) => `FROM ${tbl} ${alias}
          JOIN games g ON g.id = ${alias}.game_id
          JOIN teams t ON t.id = ${alias}.team_id
-         WHERE LOWER(t.sport) = LOWER('${sport}') AND g.season = '${season}'`;
+         WHERE LOWER(t.sport) = LOWER('${sport}') AND g.season = '${season}'
+         AND ${alias}.team_id IN (SELECT team_id FROM team_season_records WHERE season = '${season}' AND games >= 20)`;
   try {
     const [bat, pit, cat] = await Promise.all([
       sql(`SELECT gbs.team_id, t.name AS team, gbs.player_name,
@@ -2280,7 +2281,7 @@ async function loadLeaders() {
                   SUM(COALESCE(gbs.hbp,0)) AS hbp, SUM(COALESCE(gbs.sb,0)) AS sb
            ${base('gbs','game_batting_stats')}
            GROUP BY gbs.team_id, t.name, gbs.player_name
-           HAVING SUM(gbs.ab) >= 5`),
+           HAVING SUM(gbs.ab) >= 40`),
       sql(`SELECT gps.team_id, t.name AS team, gps.player_name,
                   SUM(FLOOR(gps.ip::numeric)*3 + ROUND((gps.ip::numeric - FLOOR(gps.ip::numeric))*10)) AS outs,
                   SUM(gps.er) AS er, SUM(gps.h) AS h, SUM(gps.bb) AS bb, SUM(gps.so) AS k
@@ -2412,7 +2413,7 @@ function renderLeaders() {
     <div style="color:#8b949e;font-size:0.78rem;margin:2px 0 12px">All teams in the database · ⭐ gold rows are My Team players</div>
     ${hint}
     <div class="sec-title" style="margin-top:6px">🏏 Batters</div>
-    ${_leadersControls('bat', [['avg','AVG'],['obp','OBP'],['slg','SLG'],['ops','OPS'],['h','H'],['hr','HR'],['rbi','RBI'],['sb','SB']], [10,20,30,50], 'AB')}
+    ${_leadersControls('bat', [['avg','AVG'],['obp','OBP'],['slg','SLG'],['ops','OPS'],['h','H'],['hr','HR'],['rbi','RBI'],['sb','SB']], [40,50,75,100], 'AB')}
     ${batHtml}
     <div class="sec-title" style="margin-top:26px">💪 Pitchers</div>
     ${_leadersControls('pit', [['era','ERA'],['whip','WHIP'],['k','K']], [10,15,20,30], 'IP')}
