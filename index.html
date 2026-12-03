@@ -3997,7 +3997,7 @@ function buildTournamentSkillAnalysis(selected, scored, gamesAll, oppMap, oppRec
       const beat = ids.filter(o => h2h[id][o].w > h2h[id][o].l).map(o => short(nameOf[o]));
       const lost = ids.filter(o => h2h[id][o].l > h2h[id][o].w).map(o => short(nameOf[o]));
       let t = `${_tsRec(h.w, h.l, h.t)} vs the field`;
-      if (beat.length) t += `, owns ${beat.join(', ')}`;
+      if (beat.length) t += `, beat ${beat.join(', ')}`;
       if (lost.length) t += `, lost to ${lost.join(', ')}`;
       parts.push(t);
     } else parts.push('no games vs the field — H2H unknown');
